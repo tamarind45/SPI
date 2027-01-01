@@ -79,7 +79,7 @@ module master_fsm (
   wire [3:0]  slave_sel_temp;
   wire        temp_load;
   // Thanh ghi chot cau hinh: 1 + 1 + 1 + 1 + 6 + 16 + 16 + 16 + 16 = 74 bits
-  wire [73:0] cfg_in, cfg_q;
+  wire [73:0] cfg_in, cfg_q, cfg_live;
   wire        cpol_r;
   wire        cpha_r;
   wire        lsb_first_r;
@@ -164,9 +164,12 @@ module master_fsm (
   assign next_is_p1  = ~next_state[2] & next_state[1] &  next_state[0]; // sap vao p1 (011)
   assign o_p_state   = {next_is_p1, next_is_p0}; // 01: p0, 10: p1, 00: cac trang thai khac
 
-  // Bypass o nhip o_load = 1 de sclk_gen chot dung mode ngay canh vao setup/p0 (khong tre 1 chu ky)
-  assign o_cpol      = o_load ? i_cpol : cpol_r;
-  assign o_cpha      = o_load ? i_cpha : cpha_r;
+  // cpol=1 co muc ranh la 1, nhung sau reset u_cfg va o_sclk deu = 0;
+	// bypass u_cfg khi idle & (~ss_any | i_start) de o_sclk kip len 1 luc ranh, tranh canh clock gia khi keo ss_n xuong (mode 2/3)
+	// luu y: o_sclk van qua d_ff u_sclk nen can it nhat 1 clk nghi (i_start=0) sau reset hoac doi i_cpol
+	assign cfg_live = is_idle & (~ss_any | i_start);
+  assign o_cpol = cfg_live ? i_cpol : cpol_r;
+	assign o_cpha = cfg_live ? i_cpha : cpha_r;
   assign o_lsb_first = lsb_first_r;
   assign o_nbits     = nbits_r;
 //*************************************************//
