@@ -16,7 +16,7 @@ module c_counter (
 //*************************************************//
 
 //*******************Module**************************//
-  counter_nbits #(.N(16)) u_counter (.i_clk(i_clk), .i_rst(i_rst), .i_clr(tick_temp), .i_en(1'b1), .o_count(counter_temp));
+  counter_nbits #(.WIDTH(16)) u_counter (.i_clk(i_clk), .i_rst(i_rst), .i_clr(tick_temp), .i_en(1'b1), .o_count(counter_temp));
 //*************************************************//
 
 endmodule

@@ -5,13 +5,13 @@ module counter_nbits #(
   input  logic         i_rst,
   input  logic         i_clr,
   input  logic         i_en,
-  output logic [N-1:0] o_count
+  output logic [WIDTH-1:0] o_count
 );
 
 //*******************Declaration*******************//
-  logic [N-1:0] q_temp;
-  logic [N-1:0] qn_temp;
-  logic [N-1:0] carry_temp;
+  logic [WIDTH-1:0] q_temp;
+  logic [WIDTH-1:0] qn_temp;
+  logic [WIDTH-1:0] carry_temp;
 //*************************************************//
 
 //*******************Combinational Logic*************//
@@ -21,7 +21,7 @@ module counter_nbits #(
 //*******************Module**************************//
   genvar i;
   generate
-    for (i = 0; i < N; i = i + 1) begin : gen_cnt
+    for (i = 0; i < WIDTH; i = i + 1) begin : gen_cnt
       if (i == 0) begin : gen_carry_init
         assign carry_temp[i] = 1'b1;
       end else begin : gen_carry_chain
