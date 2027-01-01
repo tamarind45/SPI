@@ -1,5 +1,5 @@
 module counter_nbits #(
-  parameter int N = 16
+  parameter WIDTH = 16
 ) (
   input  logic         i_clk,
   input  logic         i_rst,
