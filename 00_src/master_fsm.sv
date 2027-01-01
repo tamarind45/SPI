@@ -1,0 +1,149 @@
+module master_fsm (
+  input  logic        i_clk,
+  input  logic        i_rst,
+  input  logic        i_start,
+	input  logic        i_cont,
+  input  logic [15:0] i_counter,
+  input  logic [15:0] i_ss_setup,
+  input  logic [15:0] i_ss_hold,
+  input  logic [15:0] i_ss_turn,
+	input  logic [15:0] i_dvsr, 
+	input  logic [7 :0] i_nbits,
+  output logic        o_done_tick,
+  output logic        o_ss_n,
+  output logic        o_ready,
+  output logic        o_shift_en,
+  output logic        o_sample_en,
+	output logic				o_clr,
+  output logic [1:0]  o_p_state
+);
+
+
+// Bang chan tri FSM
+//   Ma hoa trang thai (Q2 Q1 Q0):
+//     000: idle   | 001: setup | 010: p0
+//     011: p1     | 100: hold  | 101: turn
+//
+//   Q2 Q1 Q0 | ss_n | Start | Cont | S | H | T | C | N || Q2+ Q1+ Q0+ | Chuyen
+//   ---------+------+-------+------+---+---+---+---+---++-------------+----------------------
+//   0  0  0  |  1   |   0   |  x   | x | x | x | x | x ||  0   0   0  | idle  -> idle
+//   0  0  0  |  1   |   1   |  x   | x | x | x | x | x ||  0   0   1  | idle  -> setup
+//   0  0  0  |  0   |   0   |  x   | x | x | x | x | x ||  0   0   0  | idle  -> idle (giu ss_n=0)
+//   0  0  0  |  0   |   1   |  x   | x | x | x | x | x ||  0   1   0  | idle  -> p0   (bo qua setup)
+//   0  0  1  |  x   |   x   |  x   | 0 | x | x | x | x ||  0   0   1  | setup -> setup
+//   0  0  1  |  x   |   x   |  x   | 1 | x | x | x | x ||  0   1   0  | setup -> p0
+//   0  1  0  |  x   |   x   |  x   | x | x | x | 0 | x ||  0   1   0  | p0    -> p0
+//   0  1  0  |  x   |   x   |  x   | x | x | x | 1 | x ||  0   1   1  | p0    -> p1
+//   0  1  1  |  x   |   x   |  x   | x | x | x | 0 | x ||  0   1   1  | p1    -> p1
+//   0  1  1  |  x   |   x   |  x   | x | x | x | 1 | 0 ||  0   1   0  | p1    -> p0   (chua du bit)
+//   0  1  1  |  x   |   x   |  0   | x | x | x | 1 | 1 ||  1   0   0  | p1    -> hold (het, khong cont)
+//   0  1  1  |  x   |   x   |  1   | x | x | x | 1 | 1 ||  0   0   0  | p1    -> idle (het, giu ss_n=0)
+//   1  0  0  |  x   |   x   |  x   | x | 0 | x | x | x ||  1   0   0  | hold  -> hold
+//   1  0  0  |  x   |   x   |  x   | x | 1 | x | x | x ||  1   0   1  | hold  -> turn
+//   1  0  1  |  x   |   x   |  x   | x | x | 0 | x | x ||  1   0   1  | turn  -> turn
+//   1  0  1  |  x   |   x   |  x   | x | x | 1 | x | x ||  0   0   0  | turn  -> idle
+//   1  1  0  |  x   |   x   |  x   | x | x | x | x | x ||  0   0   0  | khong dung -> ve idle
+//   1  1  1  |  x   |   x   |  x   | x | x | x | x | x ||  0   0   0  | khong dung -> ve idle
+//
+// Phuong trinh (Q' la ~Q):
+//   Q2+ = Q2'.Q1.Q0.Cont'.C.N + Q2.Q1'.Q0' + Q2.Q1'.Q0.T'
+//   Q1+ = Q2'.Q1'.Q0'.ss_n'.Start + Q2'.Q1'.Q0.S + Q2'.Q1.Q0' + Q2'.Q1.Q0.C' + Q2'.Q1.Q0.C.N'
+//   Q0+ = Q2'.Q1'.Q0'.ss_n.Start + Q2'.Q1'.Q0.S' + Q2'.Q1.Q0'.C + Q2'.Q1.Q0.C' + Q2.Q1'.Q0'.H + Q2.Q1'.Q0.T'
+
+//*******************Declaration*******************//
+
+	wire setup;
+	wire hold;	
+	wire turn;
+	wire count;
+	wire nbits;
+	wire [2:0] state;
+	wire [2:0] next_state;
+	wire [7:0] nbits_temp;
+	wire ss_active;
+	wire ss_temp;
+	wire n_clr;
+  wire n_en;
+	wire is_idle, is_setup, is_p0, is_p1, is_hold, is_turn;
+
+//*************************************************//
+
+//*******************Combinational Logic*************//
+
+// Giai ma trang thai hien tai cho gon
+  assign is_idle  = ~state[2] & ~state[1] & ~state[0]; // 000
+  assign is_setup = ~state[2] & ~state[1] &  state[0]; // 001
+  assign is_p0    = ~state[2] &  state[1] & ~state[0]; // 010
+  assign is_p1    = ~state[2] &  state[1] &  state[0]; // 011
+  assign is_hold  =  state[2] & ~state[1] & ~state[0]; // 100
+  assign is_turn  =  state[2] & ~state[1] &  state[0]; // 101
+
+  // Co so sanh bo dem (nbits = 1 khi n == i_nbits - 1, can i_nbits >= 1)
+  assign setup = ~|(i_counter  ^ i_ss_setup);
+  assign hold  = ~|(i_counter  ^ i_ss_hold);
+  assign turn  = ~|(i_counter  ^ i_ss_turn);
+  assign count = ~|(i_counter  ^ i_dvsr);
+  assign nbits = ~|(nbits_temp ^ (i_nbits - 8'd1));
+
+  // Dao tin hieu de sau reset (ss_temp = 0) thi o_ss_n = 1
+  assign o_ss_n = ~ss_temp;
+
+	// Xoa counter ngoai c theo dung trang thai (khong de co state khac xoa nham)
+	assign o_clr = is_idle | (is_setup & setup) | (is_p0 & count) | (is_p1 & count) | (is_hold & hold) | (is_turn & turn); // giu c=0 o idle va reset c o cuoi trang thai tuong ung
+	
+	// Cac tin hieu output theo dung spec
+  assign o_ready     = is_idle;
+  assign o_sample_en = is_p0 & count;          // lay mau miso o cuoi p0
+  assign o_shift_en  = is_p1 & count & ~nbits; // dich TX khi het p1 va chua du bit
+  assign o_done_tick = is_p1 & count &  nbits; // phat done_tick o bit cuoi (ca i_cont=0 va 1)
+
+	// Dieu khien rieng bo dem so bit n (khong noi chung voi o_clr)
+  assign n_clr = is_idle;                // xoa n ve 0 khi o idle (va luc bat dau)
+  assign n_en  = is_p1 & count & ~nbits; // tang n khi het p1 va chua du so bit
+
+	// ss_active = 1 khi can ha hoac giu o_ss_n = 0 o chu ky ke tiep
+  assign ss_active =
+      ( is_idle & (i_start | ss_temp) ) | // idle: i_start=1 thi ha ss_n; i_start=0 thi giu nguyen muc cu
+      is_setup                          | // setup: giu ss_n = 0
+      is_p0                             | // p0: giu ss_n = 0
+      is_p1                             | // p1: giu ss_n = 0 (ke ca sang hold hay ve idle khi i_cont=1)
+      ( is_hold & ~hold               ) ; // hold: chua xong giu ss_n = 0; xong thi ve 0 (o_ss_n len 1 o turn)
+
+	// next_state[2] = 1 khi trang thai ke tiep la hold (100) hoac turn (101)
+  assign next_state[2] =
+      ( is_p1   & ~i_cont & count & nbits ) | // p1 -> hold: dem xong (C=1), du bit (N=1) va khong tiep tuc (Cont=0)
+      ( is_hold                           ) | // hold -> hold/turn: bat ke H=0 hay 1 deu co bit[2]=1
+      ( is_turn & ~turn                   ) ; // turn -> turn: chua dem xong turn (T=0)
+
+  // next_state[1] = 1 khi trang thai ke tiep la p0 (010) hoac p1 (011)
+  assign next_state[1] =
+      ( is_idle  &  ss_temp & i_start      ) | // idle -> p0: dang chon slave (ss_n=0) va co i_start=1 (bo qua setup)
+      ( is_setup &  setup                 ) | // setup -> p0: dem xong setup (S=1)
+      ( is_p0                             ) | // p0 -> p0/p1: bat ke C=0 hay 1 deu co bit[1]=1
+      ( is_p1    & ~count                 ) | // p1 -> p1: chua dem xong p1 (C=0)
+      ( is_p1    &  count  & ~nbits       ) ; // p1 -> p0: dem xong (C=1) va chua du bit (N=0)
+
+  // next_state[0] = 1 khi trang thai ke tiep la setup (001), p1 (011) hoac turn (101)
+  assign next_state[0] =
+      ( is_idle  &  o_ss_n & i_start      ) | // idle -> setup: chua chon slave (ss_n=1) va co i_start=1
+      ( is_setup & ~setup                 ) | // setup -> setup: chua dem xong setup (S=0)
+      ( is_p0    &  count                 ) | // p0 -> p1: dem xong p0 (C=1)
+      ( is_p1    & ~count                 ) | // p1 -> p1: chua dem xong p1 (C=0)
+      ( is_hold  &  hold                  ) | // hold -> turn: dem xong hold (H=1)
+      ( is_turn  & ~turn                  ) ; // turn -> turn: chua dem xong turn (T=0)
+
+	assign o_p_state = {is_p1, is_p0};
+
+//*************************************************//
+
+//*******************Sequential Logic****************//
+
+//*************************************************//
+
+//*******************Module**************************//
+	d_ff #(.N(3)) u_state (.i_clk(i_clk), .i_rst(i_rst), .i_d(next_state), .o_q(state));
+	d_ff #(.N(1)) u_ss (.i_clk(i_clk), .i_rst(i_rst), .i_d(ss_active), .o_q(ss_temp));
+	counter_nbits #(.N(8)) u_nbits (.i_clk(i_clk), .i_rst(i_rst), .i_clr(n_clr), .i_en(n_en), .o_count(nbits_temp));
+//*************************************************//
+
+endmodule
