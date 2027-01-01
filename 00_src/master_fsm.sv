@@ -3,12 +3,15 @@ module master_fsm (
   input  logic        i_rst,
   input  logic        i_start,
   input  logic        i_cont,
+  input  logic        i_cpol,
+  input  logic        i_cpha,
+  input  logic        i_lsb_first,
   input  logic [15:0] i_counter,
   input  logic [15:0] i_ss_setup,
   input  logic [15:0] i_ss_hold,
   input  logic [15:0] i_ss_turn,
   input  logic [15:0] i_dvsr,
-  input  logic [6:0]  i_nbits,
+  input  logic [5:0]  i_nbits,       // i_nbits = N - 1 (0: 1 bit ... 63: 64 bits)
   input  logic [1:0]  i_slave_sel,
   output logic        o_done_tick,
   output logic [3:0]  o_ss_n,
@@ -17,7 +20,11 @@ module master_fsm (
   output logic        o_sample_en,
   output logic        o_clr,
   output logic [1:0]  o_p_state,
-  output logic        o_load
+  output logic        o_load,
+  output logic        o_cpol,
+  output logic        o_cpha,
+  output logic        o_lsb_first,
+  output logic [5:0]  o_nbits
 );
 
 // Bang chan tri FSM
@@ -61,7 +68,7 @@ module master_fsm (
   wire        nbits;
   wire [2:0]  state;
   wire [2:0]  next_state;
-  wire [6:0]  nbits_temp;
+  wire [5:0]  nbits_temp;
   wire [3:0]  ss_active;
   wire [3:0]  ss_temp;        // one-hot tich cuc cao (0000 = khong chon slave nao)
   wire        ss_any;         // 1 khi dang co 1 slave duoc chon (co it nhat 1 o_ss_n = 0)
@@ -70,12 +77,14 @@ module master_fsm (
   wire        is_idle, is_setup, is_p0, is_p1, is_hold, is_turn;
   wire        next_is_p0, next_is_p1;
   wire [3:0]  slave_sel_temp;
-
-  // Thanh ghi chot cau hinh: 1 + 7 + 16 + 16 + 16 + 16 = 72 bits
-  wire [71:0] cfg_in;
-  wire [71:0] cfg_q;
+  wire        temp_load;
+  // Thanh ghi chot cau hinh: 1 + 1 + 1 + 1 + 6 + 16 + 16 + 16 + 16 = 74 bits
+  wire [73:0] cfg_in, cfg_q;
+  wire        cpol_r;
+  wire        cpha_r;
+  wire        lsb_first_r;
   wire        cont_r;
-  wire [6:0]  nbits_r;
+  wire [5:0]  nbits_r;
   wire [15:0] dvsr_r;
   wire [15:0] ss_setup_r;
   wire [15:0] ss_hold_r;
@@ -84,8 +93,8 @@ module master_fsm (
 
 //*******************Combinational Logic*************//
   // Dong goi va giai ma thanh ghi cau hinh (chot khi o_load = 1)
-  assign cfg_in = {i_cont, i_nbits, i_dvsr, i_ss_setup, i_ss_hold, i_ss_turn};
-  assign {cont_r, nbits_r, dvsr_r, ss_setup_r, ss_hold_r, ss_turn_r} = cfg_q;
+  assign cfg_in = {i_cpol, i_cpha, i_lsb_first, i_cont, i_nbits, i_dvsr, i_ss_setup, i_ss_hold, i_ss_turn};
+  assign {cpol_r, cpha_r, lsb_first_r, cont_r, nbits_r, dvsr_r, ss_setup_r, ss_hold_r, ss_turn_r} = cfg_q;
 
   // Giai ma trang thai hien tai cho gon
   assign is_idle  = ~state[2] & ~state[1] & ~state[0]; // 000
@@ -95,23 +104,24 @@ module master_fsm (
   assign is_hold  =  state[2] & ~state[1] & ~state[0]; // 100
   assign is_turn  =  state[2] & ~state[1] &  state[0]; // 101
 
-  // Co so sanh bo dem voi cau hinh da chot (nbits = 1 khi n == nbits_r - 1, can nbits_r >= 1)
+  // Co so sanh bo dem voi cau hinh da chot (i_nbits = N - 1: 0 -> 1 bit, ..., 63 -> 64 bits)
   assign setup = ~|(i_counter  ^ ss_setup_r);
   assign hold  = ~|(i_counter  ^ ss_hold_r);
   assign turn  = ~|(i_counter  ^ ss_turn_r);
   assign count = ~|(i_counter  ^ dvsr_r);
-  assign nbits = ~|(nbits_temp ^ (nbits_r - 7'd1));
+  assign nbits = ~|(nbits_temp ^ nbits_r);
 
   // Trang thai chon slave: sau reset ss_temp = 4'b0000 -> ss_any = 0, o_ss_n = 4'b1111
   assign ss_any = |ss_temp;
   assign o_ss_n = ~ss_temp;
 
   // Xoa counter ngoai c theo dung trang thai (khong de co state khac xoa nham)
-  assign o_clr = is_idle | (is_setup & setup) | (is_p0 & count) | (is_p1 & count) | (is_hold & hold) | (is_turn & turn); // giu c=0 o idle va reset c o cuoi trang thai tuong ung
+  assign o_clr = is_idle | (is_setup & setup) | (is_p0 & count) | (is_p1 & count) | (is_hold & hold) | (is_turn & turn);
 
   // Cac tin hieu output theo dung spec
   assign o_ready     = is_idle;
-  assign o_load      = is_idle & i_start;      // load TX shift reg va chot cau hinh khi idle va i_start=1
+  assign temp_load   = is_idle & i_start;      // load TX shift reg va chot cau hinh khi idle va i_start=1
+  assign o_load      = temp_load;
   assign o_sample_en = is_p0 & count;          // lay mau miso o cuoi p0
   assign o_shift_en  = is_p1 & count & ~nbits; // dich TX khi het p1 va chua du bit
   assign o_done_tick = is_p1 & count &  nbits; // phat done_tick o bit cuoi (ca cont_r=0 va 1)
@@ -150,9 +160,15 @@ module master_fsm (
       ( is_turn  & ~turn                  ) ; // turn -> turn: chua dem xong turn (T=0)
 
   // Look-ahead tu next_state cho khoi tao SCLK tranh tre 1 chu ky va glitch
-  assign next_is_p0 = ~next_state[2] & next_state[1] & ~next_state[0]; // sap vao p0 (010)
-  assign next_is_p1 = ~next_state[2] & next_state[1] &  next_state[0]; // sap vao p1 (011)
-  assign o_p_state  = {next_is_p1, next_is_p0}; // 01: p0, 10: p1, 00: cac trang thai khac
+  assign next_is_p0  = ~next_state[2] & next_state[1] & ~next_state[0]; // sap vao p0 (010)
+  assign next_is_p1  = ~next_state[2] & next_state[1] &  next_state[0]; // sap vao p1 (011)
+  assign o_p_state   = {next_is_p1, next_is_p0}; // 01: p0, 10: p1, 00: cac trang thai khac
+
+  // Bypass o nhip o_load = 1 de sclk_gen chot dung mode ngay canh vao setup/p0 (khong tre 1 chu ky)
+  assign o_cpol      = o_load ? i_cpol : cpol_r;
+  assign o_cpha      = o_load ? i_cpha : cpha_r;
+  assign o_lsb_first = lsb_first_r;
+  assign o_nbits     = nbits_r;
 //*************************************************//
 
 //*******************Sequential Logic****************//
@@ -162,9 +178,9 @@ module master_fsm (
 //*******************Module**************************//
   d_ff #(.WIDTH(3))          u_state     (.i_clk(i_clk), .i_rst(i_rst), .i_clr(1'b0),  .i_en(1'b1),   .i_d(next_state), .o_q(state));
   d_ff #(.WIDTH(4))          u_ss        (.i_clk(i_clk), .i_rst(i_rst), .i_clr(1'b0),  .i_en(1'b1),   .i_d(ss_active),  .o_q(ss_temp));
-  d_ff #(.WIDTH(72))         u_cfg       (.i_clk(i_clk), .i_rst(i_rst), .i_clr(1'b0),  .i_en(o_load), .i_d(cfg_in),     .o_q(cfg_q));
-  counter_nbits #(.WIDTH(7)) u_nbits     (.i_clk(i_clk), .i_rst(i_rst), .i_clr(n_clr), .i_en(n_en),   .o_count(nbits_temp));
-  Decoder_2to4               u_slave_sel (.i_sel(i_slave_sel), .o_dec(slave_sel_temp));
+  d_ff #(.WIDTH(74))         u_cfg       (.i_clk(i_clk), .i_rst(i_rst), .i_clr(1'b0),  .i_en(o_load), .i_d(cfg_in),     .o_q(cfg_q));
+  counter_nbits #(.WIDTH(6)) u_nbits     (.i_clk(i_clk), .i_rst(i_rst), .i_clr(n_clr), .i_en(n_en),   .o_count(nbits_temp));
+  Decoder2to4                u_slave_sel (.d_i(i_slave_sel), .y_o(slave_sel_temp));
 //*************************************************//
 
 endmodule
