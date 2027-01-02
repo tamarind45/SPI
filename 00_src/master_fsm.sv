@@ -79,7 +79,8 @@ module master_fsm (
   wire [3:0]  slave_sel_temp;
   wire        temp_load;
   // Thanh ghi chot cau hinh: 1 + 1 + 1 + 1 + 6 + 16 + 16 + 16 + 16 = 74 bits
-  wire [73:0] cfg_in, cfg_q, cfg_live;
+  wire [73:0] cfg_in, cfg_q;
+  wire        cfg_live;
   wire        cpol_r;
   wire        cpha_r;
   wire        lsb_first_r;
